@@ -105,7 +105,7 @@ async function telaPerfil(){
   renderContaNuvem();
 }
 
-/* ---------- Conta Supabase / backup em nuvem ---------- */
+/* ---------- Conta na nuvem (Firebase) / backup em nuvem ---------- */
 async function renderContaNuvem(){
   const box=document.getElementById("cloudAccountBox"); if(!box)return;
   const user=await authUser();
@@ -128,6 +128,7 @@ async function renderContaNuvem(){
       <div class="nota-recuperar">⚠️ <strong>A recuperação substitui os dados deste aparelho.</strong></div>
     </div>
     <div class="cloud-note">A sincronização mantém os dados iguais entre aparelhos. A cópia de segurança é uma proteção a mais para recuperar dados.</div>
+    <button class="btn-fant" style="margin-top:8px" onclick="mostrarConferencia(null)">🔎 Conferir dados na nuvem</button>
     <button class="btn btn-perigo" style="margin-top:14px;margin-bottom:0" onclick="confirmarLogout()">Sair da conta</button>
   </div>`;
   atualizarStatusSyncUI();
@@ -165,8 +166,15 @@ async function formMarca(id){
       <button class="btn" onclick="salvarMarca(${m?`'${m.id}'`:""})">Salvar</button></div>
     ${m?`<button class="btn-fant" style="margin-top:8px;color:var(--perigo)" onclick="apagarMarca('${m.id}')">Apagar marca</button>`:""}`);
 }
+// V183: sigla igual (sem diferenciar maiúsculas/espaços) a outra marca da fazenda não é aceita
+async function marcaComMesmaSigla(sigla,exceto){
+  const k=String(sigla||"").trim().toUpperCase();
+  return (await getAll("marcas")).find(m=>m.id!==exceto&&String(m.sigla||"").trim().toUpperCase()===k)||null;
+}
 async function salvarMarca(id){
-  const s=val("m_sig");if(!s)return alert("Informe a sigla.");
+  const s=val("m_sig").trim();if(!s)return alert("Informe a sigla.");
+  const dup=await marcaComMesmaSigla(s,id);
+  if(dup)return alert(`Já existe a marca "${dup.sigla}"${dup.nome?` (${dup.nome})`:""}. Use a marca existente ou outra sigla.`);
   const m=id?await get("marcas",id):{id:uid()};
   m.sigla=s;m.nome=val("m_nome");
   await put("marcas",m);fechar();recarregarTelaAtual();
@@ -194,6 +202,10 @@ function formEntrarCloud(msg=""){
       <b style="color:var(--verde-esc)">✅ Cadastro realizado com sucesso</b>
       <div class="meta" style="margin-top:4px">${esc(msg)}</div>
     </div>`:`<div class="meta">Use o e-mail e a senha da sua conta.</div>`}
+    <div class="card" style="background:#fff8e6;border-left:4px solid #c9a227;box-shadow:none;margin:12px 0 4px">
+      <b>Nova nuvem (V182)</b>
+      <div class="meta" style="margin-top:4px">No primeiro acesso depois da atualização, toque em <b>Criar conta</b> com o mesmo e-mail e uma senha nova. Seus dados do aparelho são enviados para a nuvem nova.</div>
+    </div>
 
     <label>E-mail</label>
     <input id="cl_email" type="email" autocomplete="email" placeholder="seu@email.com">
@@ -204,7 +216,8 @@ function formEntrarCloud(msg=""){
     <div id="cl_msg" class="meta" style="margin-top:10px"></div>
 
     <button class="btn" style="margin-top:18px" onclick="entrarCloud()">Entrar</button>
-    <button class="btn btn-sec" onclick="formCriarContaCloud()">Ainda não tenho conta</button>
+    <button class="btn btn-sec" onclick="formCriarContaCloud()">Criar conta</button>
+    <button class="btn-fant" onclick="esqueciSenhaCloud()">Esqueci a senha</button>
     <button class="btn-fant" onclick="formLoginCloud()">‹ Voltar</button>`);
 }
 
@@ -230,17 +243,17 @@ function formCriarContaCloud(){
     <button class="btn btn-sec" onclick="formEntrarCloud()">Já tenho conta</button>
     <button class="btn-fant" onclick="formLoginCloud()">‹ Voltar</button>`);
 }
-/* V154: mensagens do Supabase em português e proteção contra toque duplo nos botões de conta */
+/* Mensagens do Firebase Auth em português (V182) e proteção contra toque duplo nos botões de conta (V154) */
 let _authOcupado=false;
 function traduzirErroAuth(msg){
   const m=String(msg||"");
-  if(/duplicate key|already registered|already exists|users_email_partial_key|User already/i.test(m))return "Este e-mail já tem cadastro. Use Entrar (ou recupere a senha).";
-  if(/Invalid login credentials/i.test(m))return "E-mail ou senha incorretos.";
-  if(/Email not confirmed|not confirmed|verified/i.test(m))return "Confirme sua conta pelo link enviado ao seu e-mail antes de entrar.";
-  if(/rate limit|too many|security purposes/i.test(m))return "Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.";
-  if(/Password should be|weak password/i.test(m))return "Senha fraca: use pelo menos 8 caracteres, misturando letras e números.";
-  if(/invalid.*email|Unable to validate email/i.test(m))return "E-mail inválido. Confira o endereço digitado.";
-  if(/Failed to fetch|NetworkError|Load failed/i.test(m))return "Sem conexão com o servidor. Verifique a internet e tente de novo.";
+  if(/EMAIL_EXISTS/.test(m))return "Este e-mail já tem conta nesta nuvem. Use Entrar (ou Esqueci a senha).";
+  if(/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(m))return "E-mail ou senha incorretos. Primeiro acesso na nuvem nova? Use Criar conta com o mesmo e-mail.";
+  if(/USER_DISABLED/.test(m))return "Esta conta foi desativada.";
+  if(/TOO_MANY_ATTEMPTS/.test(m))return "Muitas tentativas seguidas. Aguarde alguns minutos e tente de novo.";
+  if(/WEAK_PASSWORD/.test(m))return "Senha fraca: use pelo menos 8 caracteres, misturando letras e números.";
+  if(/INVALID_EMAIL|MISSING_EMAIL/.test(m))return "E-mail inválido. Confira o endereço digitado.";
+  if(/Sem conexão|Failed to fetch|NetworkError|Load failed/i.test(m))return MSG_SEM_CONEXAO;
   return m||"Não foi possível concluir. Tente de novo.";
 }
 function travarBotoesConta(on){
@@ -251,27 +264,25 @@ function cloudMsg(t,erro=false){
 }
 async function entrarCloud(){
   if(_authOcupado)return;
-  const email=val("cl_email"),password=val("cl_senha");
+  const email=val("cl_email").trim(),password=val("cl_senha");
   if(!email||!password)return cloudMsg("Informe e-mail e senha.",true);
   cloudMsg("Entrando…");
   _authOcupado=true;travarBotoesConta(true);
   try{
-    const s=await fetch(SUPABASE_URL+"/auth/v1/token?grant_type=password",{
-      method:"POST",
-      headers:{"apikey":SUPABASE_PUBLISHABLE_KEY,"Content-Type":"application/json"},
-      body:JSON.stringify({email,password})
-    }).then(async r=>{const b=await r.json();if(!r.ok)throw new Error(b.error_description||b.msg||b.message||"Não foi possível entrar.");return b;});
-    saveAuthSession(s);
-    await prepararContaLocal();
+    saveAuthSession(sessaoDeRespostaAuth(await fbAuth("signInWithPassword",{email,password,returnSecureToken:true})));
+    try{await prepararContaLocal();}
+    catch(e){if(e.codigo==="ESCOLHER_PRIMEIRA_ENTRADA")return perguntarPrimeiraEntrada();throw e;}
     await sincronizarPerfilCloud();
     await sincronizarAgora({silencioso:true});
-    fechar(); irAba("inicio");
+    fechar(); await irAba("inicio");
+    await mostrarConferenciaSePendente();
   }catch(e){
     cloudMsg(traduzirErroAuth(e.message||"Erro ao entrar."),true);
   }finally{_authOcupado=false;travarBotoesConta(false);}
 }
+// V182: no Firebase a conta já entra na hora (não precisa confirmar e-mail).
 async function criarContaCloud(){
-  const nome=val("cl_nome"),email=val("cl_email"),password=val("cl_senha"),password2=val("cl_senha2");
+  const nome=val("cl_nome").trim(),email=val("cl_email").trim(),password=val("cl_senha"),password2=val("cl_senha2");
   if(!nome)return cloudMsg("Informe seu nome para criar a conta.",true);
   if(!email)return cloudMsg("Informe seu e-mail.",true);
   if(!password)return cloudMsg("Crie uma senha.",true);
@@ -281,80 +292,132 @@ async function criarContaCloud(){
   cloudMsg("Criando conta…");
   _authOcupado=true;travarBotoesConta(true);
   try{
-    const r=await fetch(SUPABASE_URL+"/auth/v1/signup",{
-      method:"POST",
-      headers:{"apikey":SUPABASE_PUBLISHABLE_KEY,"Content-Type":"application/json"},
-      body:JSON.stringify({email,password,data:{app:"Gestão do Rebanho",full_name:nome}})
-    });
-    const b=await r.json();
-    if(!r.ok)throw new Error(b.msg||b.message||b.error_description||"Não foi possível criar a conta.");
-    // O Supabase responde "ok" sem identidades quando o e-mail já existe (não revela a conta)
-    const u=b.user||b;if(u&&Array.isArray(u.identities)&&u.identities.length===0)throw new Error("already registered");
-    // Mesmo que o Supabase devolva sessão imediata, o fluxo da V56
-    // sempre leva o usuário para a tela de login após o cadastro.
-    saveAuthSession(null);
-    formEntrarCloud("Confira seu e-mail e confirme a conta antes de entrar.");
+    saveAuthSession(sessaoDeRespostaAuth(await fbAuth("signUp",{email,password,returnSecureToken:true}),nome));
+    const atual=(await fbFetch("/perfil"))||{};
+    await fbFetch("/perfil",{method:"PUT",body:{...atual,full_name:atual.full_name||nome,updated_at:agoraISO()}});
+    try{await prepararContaLocal();}
+    catch(e){if(e.codigo==="ESCOLHER_PRIMEIRA_ENTRADA")return perguntarPrimeiraEntrada();throw e;}
+    await sincronizarPerfilCloud();
+    await sincronizarAgora({silencioso:true});
+    fechar(); await irAba("inicio");
+    await mostrarConferenciaSePendente();
   }catch(e){cloudMsg(traduzirErroAuth(e.message||"Erro ao criar conta."),true);}
   finally{_authOcupado=false;travarBotoesConta(false);}
+}
+async function esqueciSenhaCloud(){
+  const email=(val("cl_email")||"").trim();
+  if(!email)return cloudMsg("Digite seu e-mail acima e toque de novo em Esqueci a senha.",true);
+  if(_authOcupado)return;
+  _authOcupado=true;travarBotoesConta(true);
+  try{
+    await fbAuth("sendOobCode",{requestType:"PASSWORD_RESET",email});
+    cloudMsg(`Enviamos um link para ${email} para você criar uma senha nova. Veja também a caixa de spam.`);
+  }catch(e){
+    cloudMsg(/EMAIL_NOT_FOUND/.test(e.message)?"Esse e-mail ainda não tem conta na nuvem nova. Use Criar conta.":traduzirErroAuth(e.message),true);
+  }finally{_authOcupado=false;travarBotoesConta(false);}
 }
 function confirmarLogout(){
   if(!confirm("Deseja realmente sair da sua conta?"))return;
   sairCloud();
 }
 async function sairCloud(){
-  try{await sbFetch("/auth/v1/logout",{method:"POST"});}catch(e){}
-  saveAuthSession(null);
+  saveAuthSession(null); // V182: no Firebase basta esquecer a sessão neste aparelho
   const m=await garantirSyncMeta();
   m.active_user_id=null;
   m.active_org_id=null;
+  m.nuvem_alterado_em=null;
   await putRaw("sync_meta",m);
   aba="inicio";
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("ativo",x.dataset.aba==="inicio"));
   telaBloqueada();
 }
+/* Fazenda da conta (V182): /contas/{uid}/fazenda guarda o identificador que os registros do aparelho já usam
+   em organization_id (o da época do Supabase), para nenhum dado local precisar mudar. Na primeira vez, grava. */
 async function cloudOrgId(){
   const u=await authUser(); if(!u)throw new Error("Entre na sua conta primeiro.");
-  const rows=await sbFetch("/rest/v1/organization_members?select=organization_id&user_id=eq."+encodeURIComponent(u.id)+"&limit=1");
-  if(!rows||!rows.length)throw new Error("Sua conta ainda não possui uma organização. Execute o SQL de configuração do Supabase no projeto.");
-  return rows[0].organization_id;
+  let org=await fbFetch("/fazenda");
+  if(!org){
+    const meta=await garantirSyncMeta();
+    org=meta.active_org_id||meta.legacy_claimed_org_id||u.id;
+    await fbFetch("/fazenda",{method:"PUT",body:org});
+  }
+  return org;
 }
 async function cloudDeviceId(){
   const m=await garantirSyncMeta(); return m.device_id;
 }
 
-async function prepararContaLocal(){
+/* modo (só na primeira entrada do aparelho na conta, V183): "juntar" (envia o que está no aparelho) ou "nuvem"
+   (apaga do aparelho o que não veio da nuvem e baixa a nuvem). Sem modo: se o aparelho tem dados e a nuvem também,
+   lança um erro com codigo "ESCOLHER_PRIMEIRA_ENTRADA" para a pessoa escolher (perguntarPrimeiraEntrada). */
+async function prepararContaLocal(modo){
   const user=await authUser(); if(!user)return null;
   const meta=await garantirSyncMeta();
 
-  // Offline: mantém a organização previamente associada ao aparelho.
+  // Offline: mantém a fazenda previamente associada ao aparelho.
   if(!navigator.onLine){
     if(meta.active_user_id===user.id&&meta.active_org_id)return meta.active_org_id;
     return null;
   }
 
+  const orgAnterior=meta.active_org_id||meta.legacy_claimed_org_id||null;
   const org=await cloudOrgId();
+
+  // V182: primeira entrada deste aparelho nesta conta do Firebase — tudo o que está no aparelho (da fazenda
+  // anterior ou sem fazenda) passa para a fazenda da conta e fica pendente, para subir para a nuvem nova.
+  // Registros de outra fazenda que estejam no aparelho não são tocados.
+  if(meta.firebase_uid!==user.id){
+    const doAparelho=[];
+    for(const s of SYNC_STORES)for(const o of await getAllRaw(s)){
+      if(o.organization_id&&o.organization_id!==org&&o.organization_id!==orgAnterior)continue;
+      doAparelho.push([s,o]);
+    }
+    // V183: nuvem já com dados (outro aparelho entrou antes) + aparelho com dados → a pessoa escolhe, para
+    // dados diferentes não se somarem sem querer (ex.: segunda marca/propriedade repetida).
+    if(!modo&&doAparelho.some(([,o])=>!o.deleted_at)&&await nuvemTemDados()){
+      const e=new Error("Falta escolher o que fazer com os dados deste aparelho (Perfil › Sincronizar agora).");
+      e.codigo="ESCOLHER_PRIMEIRA_ENTRADA";throw e;
+    }
+    for(const [s,o] of doAparelho){
+      if(modo==="nuvem"){await hardDel(s,o.id);continue;}
+      o.organization_id=org;
+      o.sync_status=o.sync_status&&o.sync_status!=="pending_create"?"pending_update":"pending_create";
+      await putRaw(s,o);
+    }
+    meta.firebase_uid=user.id;
+    meta.nuvem_alterado_em=null; // conta nova neste aparelho: o próximo pull baixa tudo
+    meta.legacy_claimed_org_id=org;
+    meta.conferencia_pendente=true;
+  }
   meta.active_user_id=user.id;
   meta.active_org_id=org;
-
-  // Na primeira adoção da V59, os dados antigos sem organização passam a
-  // pertencer à primeira organização autenticada neste aparelho.
-  if(!meta.legacy_claimed_org_id){
-    for(const s of SYNC_STORES){
-      const arr=await getAllRaw(s);
-      for(const o of arr){
-        if(!o.organization_id){
-          o.organization_id=org;
-          if(o.sync_status==="synced")o.sync_status="pending_update";
-          else if(!o.sync_status)o.sync_status="pending_create";
-          await putRaw(s,o);
-        }
-      }
-    }
-    meta.legacy_claimed_org_id=org;
-  }
-
   await putRaw("sync_meta",meta);
   return org;
+}
+
+async function nuvemTemDados(){
+  const r=await fbFetch("/manifesto",{query:{shallow:"true"}});
+  return !!(r&&Object.keys(r).length);
+}
+function perguntarPrimeiraEntrada(){
+  abrir(`<h2>A nuvem já tem dados</h2>
+    <div class="meta">Esta conta já recebeu dados de outro aparelho, e este aparelho também tem dados guardados. O que fazer?</div>
+    <button class="btn" style="margin-top:16px" onclick="continuarPrimeiraEntrada('nuvem')">Usar os dados da nuvem (recomendado)</button>
+    <div class="meta" style="margin:-4px 2px 12px">Este aparelho fica igual aos outros. O que estiver só aqui é apagado deste aparelho.</div>
+    <button class="btn btn-sec" onclick="continuarPrimeiraEntrada('juntar')">Juntar com os dados deste aparelho</button>
+    <div class="meta" style="margin:-4px 2px 12px">Envia também o que está aqui. Se forem cadastros diferentes, tudo se soma (pode repetir propriedade, marca, animais).</div>
+    <button class="btn-fant" onclick="exportar()">⬇ Baixar cópia deste aparelho antes</button>
+    <button class="btn-fant" onclick="fechar();confirmarLogout()">Sair da conta</button>`);
+}
+async function continuarPrimeiraEntrada(modo){
+  if(modo==="nuvem"&&!confirm("Usar os dados da nuvem?\n\nO que estiver só neste aparelho será apagado dele. Se tiver dúvida, toque em Cancelar e baixe uma cópia antes."))return;
+  try{
+    await prepararContaLocal(modo);
+    await sincronizarPerfilCloud();
+    await sincronizarAgora({silencioso:true});
+    fechar(); await irAba("inicio");
+    await mostrarConferenciaSePendente();
+  }catch(e){alert("Não foi possível concluir: "+traduzirErroAuth(e.message));}
 }
 
 function payloadSync(o){
@@ -389,73 +452,55 @@ function cloudNewerStrict(row,local){
   return Number(row.sync_version||0)>Number(local.sync_version||0);
 }
 
-// V154: devolve (id -> linha completa da nuvem) dos registros em que a nuvem está estritamente mais nova
-async function versoesMaisNovasNaNuvem(org,store,lote){
-  const out=new Map();
-  const inList="("+lote.map(o=>'"'+String(o.id)+'"').join(",")+")";
-  const base="/rest/v1/sync_records?organization_id=eq."+encodeURIComponent(org)+"&store_name=eq."+encodeURIComponent(store)+"&record_id=in."+encodeURIComponent(inList);
-  const manifesto=await sbFetch("/rest/v1/sync_records?select=record_id,record_updated_at,deleted_at,sync_version&"+base.split("?")[1])||[];
-  const ids=manifesto.filter(r=>{const l=lote.find(o=>String(o.id)===String(r.record_id));return l&&cloudNewerStrict(r,l);}).map(r=>String(r.record_id));
-  if(!ids.length)return out;
-  const inIds="("+ids.map(x=>'"'+x+'"').join(",")+")";
-  const rows=await sbFetch("/rest/v1/sync_records?select=organization_id,store_name,record_id,payload,record_updated_at,deleted_at,sync_version&organization_id=eq."+encodeURIComponent(org)+"&store_name=eq."+encodeURIComponent(store)+"&record_id=in."+encodeURIComponent(inIds))||[];
-  for(const r of rows)out.set(String(r.record_id),r);
-  return out;
+/* ---------- Nuvem no Firebase Realtime Database (V182) ----------
+   /contas/{uid}/registros/{store}/{chave} = {p: registro em texto JSON, u: updated_at, v: sync_version, d: deleted_at, dev}
+   /contas/{uid}/manifesto/{store}/{chave} = {u, v, d}  (leve, sem fotos: diz o que mudou)
+   O registro vai como texto JSON porque o Firebase apaga listas vazias e campos null.
+   Chaves não podem ter . # $ [ ] /  — chaveFirebase() troca esses caracteres (e o %) por %XX, ida e volta exata. */
+const chaveFirebase=id=>String(id).replace(/[.#$\[\]\/%]/g,c=>"%"+c.charCodeAt(0).toString(16).toUpperCase().padStart(2,"0"));
+const idDaChave=k=>String(k).replace(/%([0-9A-F]{2})/g,(m,h)=>String.fromCharCode(parseInt(h,16)));
+const caminhoRegistro=(store,chave)=>`/registros/${store}/${encodeURIComponent(chave)}`;
+// Registro da nuvem no formato de linha que cloudRecordToLocal() entende.
+function linhaDaNuvem(store,chave,reg,org){
+  let payload={};try{payload=JSON.parse(reg.p||"{}");}catch(e){}
+  return {organization_id:org,store_name:store,record_id:idDaChave(chave),payload,
+    record_updated_at:reg.u||null,deleted_at:reg.d||null,sync_version:Number(reg.v||1)};
 }
+const metaDoManifesto=m=>({record_updated_at:m&&m.u,sync_version:m&&m.v});
+
 async function pushPendentes(org,user,device){
   let enviados=0,recebidos=0;
   for(const s of SYNC_STORES){
-    const locais=(await getAllRaw(s)).filter(o=>
-      o.organization_id===org && o.sync_status!=="synced"
-    );
+    const locais=(await getAllRaw(s)).filter(o=>o.organization_id===org&&o.sync_status!=="synced");
     if(!locais.length)continue;
-
-    // Lotes pequenos evitam requisições muito grandes quando houver fotos/base64.
+    const manifesto=(await fbFetch("/manifesto/"+s))||{};
+    // Lotes de 25: cada lote vai numa única gravação (registros + manifesto juntos).
     for(let i=0;i<locais.length;i+=25){
       let lote=locais.slice(i,i+25);
-      // V154: antes de enviar, confere se a nuvem já tem uma versão MAIS NOVA do mesmo registro
-      // (feita em outro aparelho). Nesse caso a versão da nuvem vale: é baixada e a local antiga
-      // não é enviada. Sem isso, um aparelho que ficou offline com uma edição antiga sobrescrevia
-      // a edição mais nova e os aparelhos ficavam com dados diferentes.
-      const conflitos=await versoesMaisNovasNaNuvem(org,s,lote);
-      if(conflitos.size){
-        for(const [id,row] of conflitos){await putRaw(s,cloudRecordToLocal(row));recebidos++;}
-        lote=lote.filter(o=>!conflitos.has(String(o.id)));
-        if(!lote.length)continue;
+      // V154: se a nuvem já tem uma versão MAIS NOVA (feita em outro aparelho), ela vale: é baixada e a local
+      // antiga não é enviada — um aparelho que ficou offline com edição antiga não sobrescreve a mais nova.
+      const conflitos=lote.filter(o=>{const m=manifesto[chaveFirebase(o.id)];return m&&cloudNewerStrict(metaDoManifesto(m),o);});
+      for(const o of conflitos){
+        const k=chaveFirebase(o.id),reg=await fbFetch(caminhoRegistro(s,k));
+        if(reg){await putRaw(s,cloudRecordToLocal(linhaDaNuvem(s,k,reg,org)));recebidos++;}
       }
-      const body=lote.map(o=>({
-        organization_id:org,
-        store_name:s,
-        record_id:String(o.id),
-        payload:payloadSync(o),
-        record_updated_at:o.updated_at||agoraISO(),
-        deleted_at:o.deleted_at||null,
-        sync_version:Number(o.sync_version||1),
-        updated_by:user.id,
-        source_device_id:device
-      }));
-      const resp=await sbFetch("/rest/v1/sync_records?on_conflict=organization_id,store_name,record_id",{
-        method:"POST",
-        headers:{"Prefer":"resolution=merge-duplicates,return=representation"},
-        body:JSON.stringify(body)
-      })||[];
-
-      const mapa=new Map(resp.map(r=>[String(r.record_id),r]));
-      for(const local of lote){
-        const remoto=mapa.get(String(local.id));
-        if(!remoto)continue;
-        const atual=await getRaw(s,local.id);
+      const baixados=new Set(conflitos.map(o=>String(o.id)));
+      lote=lote.filter(o=>!baixados.has(String(o.id)));
+      if(!lote.length)continue;
+      const mudancas={};
+      for(const o of lote){
+        const k=chaveFirebase(o.id),u=o.updated_at||agoraISO(),v=Number(o.sync_version||1),d=o.deleted_at||null;
+        mudancas[`registros/${s}/${k}`]={p:JSON.stringify(payloadSync(o)),u,v,d,dev:device};
+        mudancas[`manifesto/${s}/${k}`]={u,v,d};
+      }
+      mudancas.alteradoEm={".sv":"timestamp"}; // marca "a nuvem mudou" (o pull dos outros aparelhos olha só ela)
+      await fbFetch("",{method:"PATCH",body:mudancas});
+      for(const o of lote){
+        const atual=await getRaw(s,o.id);
         if(!atual)continue;
-
-        if(cloudMaisNovo(remoto,atual) &&
-           (Date.parse(remoto.record_updated_at||0)>Date.parse(atual.updated_at||0) ||
-            Number(remoto.sync_version||0)>Number(atual.sync_version||0))){
-          await putRaw(s,cloudRecordToLocal(remoto));
-          recebidos++;
-        }else{
-          atual.organization_id=org;
-          atual.sync_status="synced";
-          await putRaw(s,atual);
+        // Alterado de novo enquanto enviava: continua pendente para a próxima vez.
+        if((atual.updated_at||"")===(o.updated_at||"")&&Number(atual.sync_version||1)===Number(o.sync_version||1)){
+          atual.sync_status="synced";await putRaw(s,atual);
         }
         enviados++;
       }
@@ -465,88 +510,43 @@ async function pushPendentes(org,user,device){
 }
 
 async function pullCloud(org){
-  /*
-    V75: pull por reconciliação de conteúdo, independente de server_updated_at.
-
-    Motivo: em tabelas padrão do Supabase, server_updated_at é definido no INSERT
-    e NÃO muda no UPDATE (sem trigger). O pull incremental antigo (server_updated_at
-    >= cursor) portanto NÃO enxergava EDIÇÕES feitas em outro aparelho — só
-    inserções. Mover um animal de grupo/lote é uma edição, então não propagava.
-
-    Agora, para cada store: baixamos um "manifesto" leve (só record_id +
-    record_updated_at + sync_version + deleted_at, SEM payload/fotos), comparamos
-    com o local pelo record_updated_at (que sempre avança a cada edição no app) e
-    só baixamos o payload completo dos registros que realmente mudaram. Cobre
-    inserções, edições e exclusões em TODAS as tabelas, sem depender do relógio
-    do servidor e sem rebaixar fotos inalteradas.
-  */
+  /* Reconciliação por conteúdo (como desde a V75): para cada store, baixa o manifesto leve, compara com o local
+     pelo updated_at/sync_version e só baixa o registro completo do que realmente mudou. Cobre inserções,
+     edições e exclusões. Muitos registros (> 40, ex.: aparelho novo) → baixa a store inteira de uma vez. */
   let aplicados=0,consultados=0;
-  const PAGE=500;
+  // Economia de download (plano gratuito: 10 GB/mês): se a marca "alteradoEm" da nuvem é a mesma da última
+  // leitura, nada mudou lá — não baixa os manifestos (a sincronização automática roda a cada 30 s).
+  const marca=await fbFetch("/alteradoEm"),metaIni=await garantirSyncMeta();
+  if(marca!=null&&metaIni.nuvem_alterado_em===marca)return {aplicados:0,consultados:0,cursor:metaIni.last_server_sync_at};
   for(const store of SYNC_STORES){
-    // 1) Manifesto leve (paginado), só metadados.
-    const remotos=[]; let offset=0;
-    while(true){
-      const path=
-        "/rest/v1/sync_records?select=record_id,record_updated_at,deleted_at,sync_version"+
-        "&organization_id=eq."+encodeURIComponent(org)+
-        "&store_name=eq."+encodeURIComponent(store)+
-        "&order=record_id.asc&limit="+PAGE+"&offset="+offset;
-      const rows=await sbFetch(path)||[];
-      remotos.push(...rows);
-      offset+=rows.length;
-      if(rows.length<PAGE)break;
-    }
-    consultados+=remotos.length;
-
-    // 2) Decide quais precisam do payload completo (novos ou estritamente mais novos).
+    const manifesto=(await fbFetch("/manifesto/"+store))||{};
+    const chaves=Object.keys(manifesto);
+    consultados+=chaves.length;
     const precisa=[];
-    for(const r of remotos){
-      const local=await getRaw(store,r.record_id);
-      if(!local || cloudNewerStrict(r,local) ||
-         (local.organization_id&&local.organization_id!==org)){
-        precisa.push(String(r.record_id));
-      }
+    for(const k of chaves){
+      const local=await getRaw(store,idDaChave(k));
+      if(!local||cloudNewerStrict(metaDoManifesto(manifesto[k]),local)||(local.organization_id&&local.organization_id!==org))precisa.push(k);
     }
     if(!precisa.length)continue;
-
-    // 3) Baixa o payload completo só dos que mudaram, em lotes.
-    for(let i=0;i<precisa.length;i+=50){
-      const ids=precisa.slice(i,i+50);
-      const inList="("+ids.map(x=>'"'+x+'"').join(",")+")";
-      const path=
-        "/rest/v1/sync_records?select=organization_id,store_name,record_id,payload,record_updated_at,deleted_at,sync_version"+
-        "&organization_id=eq."+encodeURIComponent(org)+
-        "&store_name=eq."+encodeURIComponent(store)+
-        "&record_id=in."+encodeURIComponent(inList);
-      const rows=await sbFetch(path)||[];
-      for(const row of rows){
-        const local=await getRaw(store,row.record_id);
-        const localDeOutraOrg=!!(local&&local.organization_id&&local.organization_id!==org);
-        // Preserva alteração local pendente que seja mais nova que a nuvem.
-        if(!local || localDeOutraOrg || local.sync_status==="synced" || cloudNewerStrict(row,local)){
-          await putRaw(store,cloudRecordToLocal(row));
-          aplicados++;
-        }
+    let regs={};
+    if(precisa.length>40)regs=(await fbFetch("/registros/"+store))||{};
+    else for(const k of precisa)regs[k]=await fbFetch(caminhoRegistro(store,k));
+    for(const k of precisa){
+      if(!regs[k])continue;
+      const row=linhaDaNuvem(store,k,regs[k],org),local=await getRaw(store,row.record_id);
+      const localDeOutraOrg=!!(local&&local.organization_id&&local.organization_id!==org);
+      // Preserva alteração local pendente que seja mais nova que a nuvem.
+      if(!local||localDeOutraOrg||local.sync_status==="synced"||cloudNewerStrict(row,local)){
+        await putRaw(store,cloudRecordToLocal(row));
+        aplicados++;
       }
     }
   }
-  // Mantém carimbo de tempo apenas para exibição; o pull não depende dele.
   const meta=await garantirSyncMeta();
   meta.last_server_sync_at=agoraISO();
+  meta.nuvem_alterado_em=marca;
   await putRaw("sync_meta",meta);
   return {aplicados,consultados,cursor:meta.last_server_sync_at};
-}
-
-async function marcarTudoSincronizado(org){
-  // Depois do pull, itens iguais ao servidor já foram conciliados.
-  // Mantém pendentes somente alterações que ocorreram durante a sincronização.
-  for(const s of SYNC_STORES){
-    const arr=await getAllRaw(s);
-    for(const o of arr){
-      if(o.organization_id!==org || o.sync_status==="synced")continue;
-      // não força status aqui: um put simultâneo precisa continuar pendente
-    }
-  }
 }
 
 async function sincronizarAgora({silencioso=false}={}){
@@ -602,6 +602,7 @@ async function sincronizarAgora({silencioso=false}={}){
   }catch(e){
     _syncLastError=e.message||String(e);
     atualizarStatusSyncUI("erro");
+    if(e.codigo==="ESCOLHER_PRIMEIRA_ENTRADA"){if(!silencioso)perguntarPrimeiraEntrada();return null;}
     if(!silencioso)alert("Não foi possível sincronizar: "+_syncLastError);
     return null;
   }finally{
@@ -687,17 +688,53 @@ function iniciarSyncEmSegundoPlano(){
     }
   },AUTO_SYNC_INTERVAL_MS);
 }
+/* ---------- Conferência aparelho × nuvem (V182) ----------
+   Conta os registros (sem os excluídos) da fazenda ativa, por tipo, no aparelho e no manifesto da nuvem.
+   Abre sozinha depois da primeira sincronização com a nuvem nova (meta.conferencia_pendente). */
+const ROTULOS_CONFERENCIA={propriedades:"Propriedades",marcas:"Marcas",lotes:"Lotes",animais:"Animais",eventos:"Eventos do histórico",
+  medicamentos:"Medicamentos (antigos)",pastos:"Pastos",avisos:"Avisos",lancamentos:"Lançamentos",grupos:"Grupos",
+  grupo_animais:"Animais em grupos",insumos:"Itens do estoque",insumo_mov:"Movimentos do estoque"};
+async function conferenciaNuvem(){
+  const meta=await garantirSyncMeta(),org=meta.active_org_id,linhas=[];
+  for(const store of SYNC_STORES){
+    const aparelho=(await getAllRaw(store)).filter(o=>o.organization_id===org&&!o.deleted_at).length;
+    const man=(await fbFetch("/manifesto/"+store))||{};
+    const nuvem=Object.values(man).filter(m=>!m.d).length;
+    linhas.push({store,rotulo:ROTULOS_CONFERENCIA[store]||store,aparelho,nuvem});
+  }
+  return linhas;
+}
+async function mostrarConferencia(linhas){
+  if(!navigator.onLine)return alert("Sem internet. A conferência precisa consultar a nuvem.");
+  if(!linhas)try{linhas=await conferenciaNuvem();}catch(e){return alert("Não foi possível conferir: "+traduzirErroAuth(e.message));}
+  const usadas=linhas.filter(l=>l.aparelho||l.nuvem),dif=usadas.filter(l=>l.aparelho!==l.nuvem);
+  abrir(`<h2>Conferência dos dados</h2>
+    <div class="meta">Quantos registros há neste aparelho e quantos estão guardados na nuvem.</div>
+    <table class="conf-tabela"><tr><th>Tipo</th><th>Aparelho</th><th>Nuvem</th></tr>
+      ${usadas.map(l=>`<tr class="${l.aparelho===l.nuvem?"":"conf-dif"}"><td>${esc(l.rotulo)}</td><td>${l.aparelho}</td><td>${l.nuvem}</td></tr>`).join("")
+        ||`<tr><td colspan="3" class="meta">Nenhum registro ainda.</td></tr>`}
+    </table>
+    ${dif.length?`<div class="card conf-aviso"><b>Há diferenças.</b><div class="meta" style="margin-top:4px">Toque em Sincronizar agora e confira de novo. Se o número da nuvem for maior, há registros de outro aparelho que ainda vão chegar; se for menor, há envios pendentes.</div></div>`
+      :`<div class="card conf-ok"><b>Tudo confere ✓</b><div class="meta" style="margin-top:4px">Os dados deste aparelho estão guardados na nuvem.</div></div>`}
+    <button class="btn" onclick="fechar()">Fechar</button>`);
+}
+async function mostrarConferenciaSePendente(){
+  const meta=await garantirSyncMeta();
+  if(!meta.conferencia_pendente||!navigator.onLine)return;
+  meta.conferencia_pendente=false;await putRaw("sync_meta",meta);
+  let linhas;try{linhas=await conferenciaNuvem();}catch(e){return;}
+  if(linhas.some(l=>l.aparelho||l.nuvem))await mostrarConferencia(linhas); // conta nova e aparelho vazio: nada a conferir
+}
+
+/* Cópia de segurança na nuvem (V182): /contas/{uid}/backups/{aparelho} = {p: cópia em texto JSON, app_version, updated_at}.
+   Uma por aparelho; "Recuperar" usa a mais recente de qualquer aparelho da conta. */
 async function salvarBackupCloud(){
   if(!navigator.onLine)return alert("Sem internet. O backup local continua disponível.");
   try{
     const u=await authUser(); if(!u)return formLoginCloud();
-    const org=await cloudOrgId(),device=await cloudDeviceId(),payload=await dadosBackup();
-    const body={user_id:u.id,organization_id:org,device_id:device,payload,app_version:CLOUD_APP_VERSION,updated_at:new Date().toISOString()};
-    await sbFetch("/rest/v1/cloud_backups?on_conflict=user_id,device_id",{
-      method:"POST",
-      headers:{"Prefer":"resolution=merge-duplicates,return=representation"},
-      body:JSON.stringify(body)
-    });
+    const device=await cloudDeviceId(),payload=await dadosBackup();
+    await fbFetch("/backups/"+encodeURIComponent(chaveFirebase(device)),{method:"PUT",
+      body:{p:JSON.stringify(payload),app_version:CLOUD_APP_VERSION,updated_at:agoraISO()}});
     await marcarBackup(); _lembreteOculto=true;
     alert("Backup salvo na nuvem com sucesso.");
     telaPerfil();
@@ -706,8 +743,10 @@ async function salvarBackupCloud(){
 async function buscarBackupCloud(mostrarErro=true){
   try{
     const u=await authUser(); if(!u)throw new Error("Entre na sua conta primeiro.");
-    const rows=await sbFetch("/rest/v1/cloud_backups?select=id,payload,created_at,updated_at,device_id,app_version&user_id=eq."+encodeURIComponent(u.id)+"&order=updated_at.desc&limit=1");
-    return rows&&rows.length?rows[0]:null;
+    const todos=(await fbFetch("/backups"))||{};
+    const [chave,b]=Object.entries(todos).sort((x,y)=>String(y[1].updated_at).localeCompare(String(x[1].updated_at)))[0]||[];
+    if(!b)return null;
+    return {payload:JSON.parse(b.p||"null"),updated_at:b.updated_at,device_id:idDaChave(chave),app_version:b.app_version};
   }catch(e){if(mostrarErro)alert("Não foi possível consultar a nuvem: "+e.message);return null;}
 }
 async function restaurarBackupCloud(){
@@ -723,10 +762,10 @@ async function restaurarBackupCloud(){
   }catch(e){alert("Não foi possível restaurar: "+e.message);}
 }
 
+// Perfil na nuvem (V182): /contas/{uid}/perfil = {full_name, role_title, location, phone, avatar_data, updated_at}
 async function buscarPerfilCloud(){
   const u=await authUser(); if(!u)return null;
-  const rows=await sbFetch("/rest/v1/profiles?select=user_id,full_name,role_title,location,phone,avatar_data,updated_at&user_id=eq."+encodeURIComponent(u.id)+"&limit=1");
-  return rows&&rows.length?rows[0]:null;
+  return await fbFetch("/perfil");
 }
 function perfilCloudParaLocal(cp,user){
   return {
@@ -843,19 +882,14 @@ async function salvarPerfil(){
 
   if(navigator.onLine){
     try{
-      await sbFetch("/rest/v1/profiles?on_conflict=user_id",{
-        method:"POST",
-        headers:{"Prefer":"resolution=merge-duplicates,return=representation"},
-        body:JSON.stringify({
-          user_id:user.id,
-          full_name:p.nome,
-          role_title:p.funcao||null,
-          location:p.localizacao||null,
-          phone:p.telefone||null,
-          avatar_data:p.foto||null,
-          updated_at:new Date().toISOString()
-        })
-      });
+      await fbFetch("/perfil",{method:"PUT",body:{
+        full_name:p.nome,
+        role_title:p.funcao||null,
+        location:p.localizacao||null,
+        phone:p.telefone||null,
+        avatar_data:p.foto||null,
+        updated_at:agoraISO()
+      }});
     }catch(e){
       alert("Perfil salvo neste aparelho, mas não foi possível atualizar a nuvem agora: "+e.message);
       fechar();telaPerfil();return;
